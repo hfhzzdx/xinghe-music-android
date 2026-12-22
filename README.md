@@ -10,8 +10,8 @@
 
 | 文件 | 说明 |
 |---|---|
-| `星河音乐-2.2.0-android-arm64.apk` | **推荐**，arm64-v8a（骁龙 8 / 现代安卓手机通用） |
-| `星河音乐-2.2.0-android-universal.apk` | 通用兜底包（含全部 ABI） |
+| `XingheMusic-2.2.0-android-arm64.apk` | **推荐**，arm64-v8a（骁龙 8 / 现代安卓手机通用） |
+| `XingheMusic-2.2.0-android-universal.apk` | 通用兜底包（含全部 ABI） |
 
 把 APK 传到手机 → 允许「安装未知来源应用」→ 安装 → 打开即用。
 
