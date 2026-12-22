@@ -10,8 +10,8 @@
 
 | 文件 | 说明 |
 |---|---|
-| `XingheMusic-2.3.0-android-arm64.apk` | **推荐**，arm64-v8a（骁龙 8 / 现代安卓手机通用） |
-| `XingheMusic-2.3.0-android-universal.apk` | 通用兜底包（含全部 ABI） |
+| `XingheMusic-2.4.0-android-arm64.apk` | **推荐**，arm64-v8a（骁龙 8 / 现代安卓手机通用） |
+| `XingheMusic-2.4.0-android-universal.apk` | 通用兜底包（含全部 ABI） |
 
 把 APK 传到手机 → 允许「安装未知来源应用」→ 安装 → 打开即用。
 
@@ -22,8 +22,10 @@
 
 - **音乐馆**：最热 / 最新歌单广场 + 分类筛选 + 三列卡片墙
 - **搜索**：网易云 / 酷我双音源，输入即搜；支持**歌曲**与**歌单**两种结果（顶部切换），自动过滤 KTV/翻唱/试听等翻录结果；**歌曲行单击即播放**
-- **歌单**：音乐馆「打开歌单」粘贴网易云 / QQ / 汽水 / 喜马拉雅分享链接（支持 `163cn.tv` 短链、QQ 新版 `i2.y.qq.com` 与 `y.qq.com/n/ryqq_v2/playlist/` 链接）
-- **稳定播放**：播放中网络断线或缓冲卡住时自动重连并回到原进度续播
+- **歌单**：音乐馆「打开歌单」粘贴网易云 / QQ / 汽水 / 喜马拉雅分享链接（支持 `163cn.tv` 短链、QQ 新版 `i2.y.qq.com` 与 `y.qq.com/n/ryqq_v2/playlist/` 链接、汽水 `qishui.douyin.com/s/` 分享链接）
+- **稳定播放**：播放中网络断线、卡顿或直链失效时自动**换源**并从原进度续播（最多换源 3 次，仍失败自动切下一首），不再从头重播
+- **歌词译文**：设置 → 播放设置 → 「外语歌词显示中文译文」，开启后外语歌同时显示原文 + 中文译文，关闭只显示原文
+- **车载蓝牙歌词**：设置 → 播放设置 → 「连接汽车车机时在车机屏显示当前歌词」；通过原生 MediaSession 将当前歌词推送到蓝牙车机标题栏，并支持车机/蓝牙按键上一曲、下一曲、播放、暂停
 - **排行榜**：官方榜单列表 + 曲目
 - **播放**：FLAC/320K/128K 音质降级、多源兜底；全屏播放页 + 滚动歌词同步高亮 + 点击歌词跳转
 - **下载到本地（v2.2 新增）**：
@@ -72,7 +74,8 @@ cd android && python3 ../scripts/patch_android.py && ./gradlew assembleRelease
 xinghe-music-android/
 ├── web/                          # 前端（Vue3 单页）+ 内嵌解析引擎 embedded-api.js
 ├── android-plugins/
-│   └── XingheDownloadPlugin.java # 原生下载插件：SAF 选目录 / MediaStore / 直接下载写入
+│   ├── XingheDownloadPlugin.java # 原生下载插件：SAF 选目录 / MediaStore / 直接下载写入
+│   └── XingheMediaPlugin.java    # 原生媒体会话插件：蓝牙/车机歌名、歌词推送、媒体按键
 ├── scripts/patch_android.py      # Capacitor 工程补丁（splits/明文/插件/签名）
 ├── capacitor.config.json
 ├── package.json
