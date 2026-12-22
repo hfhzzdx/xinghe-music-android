@@ -40,6 +40,23 @@ if 'splits {' not in s:
 else:
     print('splits 已存在，跳过')
 
+# ---- 星河音乐: 版本号与 package.json 保持一致（Capacitor 默认只有 1.0）----
+import json
+
+pkg_path = os.path.join(ROOT, '..', 'package.json')
+if os.path.exists(pkg_path):
+    pkg_ver = json.load(open(pkg_path, encoding='utf-8')).get('version', '2.2.0')
+    nums = [int(x) for x in re.findall(r'\d+', pkg_ver)[:3]]
+    while len(nums) < 3:
+        nums.append(0)
+    vcode = nums[0] * 10000 + nums[1] * 100 + nums[2]
+    if 'versionName' in s:
+        s = re.sub(r'versionName\s+"[^"]*"', 'versionName "%s"' % pkg_ver, s)
+        s = re.sub(r'versionCode\s+\d+', 'versionCode %d' % vcode, s)
+    else:
+        s = s.replace('defaultConfig {', 'defaultConfig {\n            versionName "%s"\n            versionCode %d' % (pkg_ver, vcode), 1)
+    print('版本号设置为 %s (versionCode %d)' % (pkg_ver, vcode))
+
 if 'XINGHE_KEYSTORE_PATH' not in s:
     signing_block = '''
 // ---- 星河音乐: Release 签名配置（keystore 由 CI 从 Secrets 还原）----
