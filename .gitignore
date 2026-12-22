@@ -1,0 +1,9 @@
+node_modules/
+android/
+release-apks/
+*.apk
+*.aab
+*.keystore
+.signing/
+.DS_Store
+npm-debug.log*

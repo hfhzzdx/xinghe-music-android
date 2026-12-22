@@ -1,0 +1,762 @@
+/* 星河音乐 · 前端逻辑（Vue 3）· 落雪风格 */
+const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
+
+// ---------- SVG 图标组件（替代 emoji，避免 Windows 下变蓝底方块） ----------
+const ICONS = {
+  play: [{ d: 'M8 5.2v13.6L19 12z', fill: true }],
+  pause: [{ d: 'M6.5 5.2h3.6v13.6H6.5z', fill: true }, { d: 'M13.9 5.2h3.6v13.6h-3.6z', fill: true }],
+  prev: [{ d: 'M6 5.5h2.2v13H6z', fill: true }, { d: 'M19 5.5v13L9.2 12z', fill: true }],
+  next: [{ d: 'M15.8 5.5H18v13h-2.2z', fill: true }, { d: 'M5 5.5v13L14.8 12z', fill: true }],
+  heart: ['M12 20.2s-7.2-4.4-7.2-9.7A4.2 4.2 0 0 1 12 7.6a4.2 4.2 0 0 1 7.2 2.9c0 5.3-7.2 9.7-7.2 9.7z'],
+  volume: ['M4 9.5h3.5L12 5.5v13l-4.5-4H4z', 'M15.5 9a4.2 4.2 0 0 1 0 6', 'M18 6.5a7.5 7.5 0 0 1 0 11'],
+  mute: ['M4 9.5h3.5L12 5.5v13l-4.5-4H4z', 'M15.5 9.5l5.5 5.5', 'M21 9.5l-5.5 5.5'],
+  download: ['M12 4v10.5', 'M7.5 10.5L12 15l4.5-4.5', 'M5 20h14'],
+  hall: ['M9 18V6l11-2v12', 'M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z', 'M20 16.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z'],
+  repeat: ['M17 2.5l3.5 3.5L17 9.5', 'M3.5 11V9.5A3.5 3.5 0 0 1 7 6h13.5', 'M7 21.5L3.5 18 7 14.5', 'M20.5 13v1.5A3.5 3.5 0 0 1 17 18H3.5'],
+  one: ['M17 2.5l3.5 3.5L17 9.5', 'M3.5 11V9.5A3.5 3.5 0 0 1 7 6h13.5', 'M7 21.5L3.5 18 7 14.5', 'M20.5 13v1.5A3.5 3.5 0 0 1 17 18H3.5', 'M11 9.8l1.8-1.2v7.4'],
+  order: ['M4 12h15', 'M13.5 6.5L19 12l-5.5 5.5'],
+  chevron: ['M6 9l6 6 6-6']
+}
+const Icon = {
+  props: { name: String, size: [Number, String], fill: Boolean },
+  computed: {
+    ps() { return (ICONS[this.name] || []).map(x => typeof x === 'string' ? { d: x } : x) },
+    px() { return Number(this.size) || 20 }
+  },
+  template: `<svg class="ico" :width="px" :height="px" viewBox="0 0 24 24" aria-hidden="true">
+    <path v-for="(p,i) in ps" :key="i" :d="p.d"
+      :fill="(p.fill || fill) ? 'currentColor' : 'none'"
+      :stroke="p.fill ? 'none' : 'currentColor'"
+      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`
+}
+
+// ---------- 歌曲表格组件 ----------
+const SongTable = {
+  props: { songs: Array, current: Object, favorites: Array, touch: Boolean },
+  emits: ['play', 'fav', 'download'],
+  template: `
+    <div class="song-table">
+      <div class="st-head"><span class="st-h-idx">#</span><span>歌曲名</span><span>艺术家</span><span class="st-h-album">专辑名</span><span class="st-h-dur">时长</span><span class="st-h-ops">操作</span></div>
+      <div class="st-row" v-for="(s,i) in songs" :key="(s.id||'')+'_'+s.name+'_'+i"
+           :class="{playing: current && current.name===s.name && current.id===s.id}"
+           @dblclick="$emit('play', s, songs)" @click.left="rowClick(s, songs, i)">
+        <span class="st-idx">{{ current && current.name===s.name && current.id===s.id ? '♪' : i+1 }}</span>
+        <span class="st-name">
+          <span class="st-name-txt">{{ s.name }}</span>
+          <span class="q-tag" v-if="s.platform==='kw' || s.id===''">SQ</span>
+        </span>
+        <span class="st-artist">{{ s.artists || '未知' }}</span>
+        <span class="st-album">{{ s.album || '-' }}</span>
+        <span class="st-dur">{{ fmt(s.duration) }}</span>
+        <span class="st-ops">
+          <button :class="{on: isFav(s)}" @click.stop="$emit('fav', s)" :title="isFav(s)?'取消收藏':'收藏'"><Icon name="heart" :size="15" :fill="isFav(s)"/></button>
+          <button @click.stop="$emit('download', s)" title="下载"><Icon name="download" :size="15"/></button>
+        </span>
+      </div>
+      <div class="empty" v-if="!songs || !songs.length">列表为空</div>
+    </div>
+  `,
+  setup(props, { emit }) {
+    function fmt(s) { s = Math.floor(s || 0); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0') }
+    function isFav(s) { return (props.favorites || []).some(x => x.name === s.name && x.id === s.id) }
+    let lastClick = { t: 0, i: -1 }
+    function rowClick(s, list, i) {
+      // 触屏设备单击即播放；桌面端单击选中、双击播放（300ms 内二次点击模拟双击）
+      if (props.touch) { emit('play', s, list); return }
+      const now = Date.now()
+      if (now - lastClick.t < 320 && lastClick.i === i) { emit('play', s, list); lastClick.t = 0 }
+      else { lastClick.t = now; lastClick.i = i }
+    }
+    return { fmt, isFav, rowClick }
+  }
+}
+
+const app = createApp({
+  components: { SongTable },
+  setup() {
+    // ---------- 导航 ----------
+    const tab = ref('hall')
+    const sources = [
+      { key: 'wy', label: '小蜗音乐' }, { key: 'kw', label: '小枸音乐' },
+      { key: 'wy2', label: '小秋音乐' }, { key: 'kw2', label: '小若音乐' }, { key: 'wy3', label: '小蜜音乐' }
+    ]
+    const curSource = ref('wy')
+    const searchView = ref('song')
+    const keyword = ref(''); const lastKeyword = ref('')
+    const searched = ref(false); const searching = ref(false)
+    const searchResults = ref([])
+    const shareUrl = ref(''); const importMsg = ref(''); const importErr = ref(false)
+    const importing = ref(false); const showImportModal = ref(false)
+    const toast = ref(''); let toastTimer
+
+    // 音乐馆
+    const hallSort = ref('hot'); const hallCat = ref('全部')
+    const hallPlaylists = ref([]); const showCats = ref(false); const hallLoading = ref(false)
+    const categories = ref({})
+    // 排行榜
+    const ranks = ref([]); const curRank = ref(null); const rankSongs = ref([])
+    // 收藏
+    const favView = ref('fav')
+    const favorites = ref(loadLS('favorites', []))
+    const savedPlaylists = ref(loadLS('playlists', []))
+    // 历史（新增）
+    const hisView = ref('song')
+    const historySongs = ref(loadLS('historySongs', []))
+    const historyPlaylists = ref(loadLS('historyPlaylists', []))
+    // 下载（新增桌面直接保存）
+    const downloads = ref(loadLS('downloads', [])); const dlFilter = ref('all')
+    const downloadDir = ref('正在获取…')
+    // 自定义音源（新增）
+    const customSources = ref(loadLS('customSources', []))
+    const sourceUrl = ref(''); const sourceMsg = ref(''); const sourceErr = ref(false); const srcImporting = ref(false)
+
+    // 安卓端（Capacitor）：使用内嵌解析引擎，无需任何代理服务
+    const isNativeCap = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform())
+    const isEmbedded = isNativeCap && !!window.XingheEmbedded
+    // 触屏设备（手机）：歌曲行单击即播放
+    const isTouch = isNativeCap || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+    // 安卓原生下载插件（自定义 Capacitor 插件 XingheDownload）
+    function nativeDownloadPlugin(){
+      const C = window.Capacitor
+      if(!C) return null
+      try{
+        if(C.Plugins && C.Plugins.XingheDownload) return C.Plugins.XingheDownload
+        if(typeof C.registerPlugin === 'function') return C.registerPlugin('XingheDownload')
+      }catch(e){}
+      return null
+    }
+    const androidDlName = ref(loadLS('androidDlName',''))
+
+    // 设置
+    const allSettingGroups = [
+      { title: '基本', key: 'g1', items: [{key:'basic',label:'基本设置'},{key:'source',label:'自定义源'}] },
+      { title: '播放', key: 'g2', items: [{key:'play',label:'播放设置'},{key:'quality',label:'音质设置'}] },
+      { title: '网络', key: 'g3', items: [{key:'network',label:'网络设置'}] },
+      { title: '关于', key: 'g4', items: [{key:'about',label:'关于 星河音乐'}] }
+    ]
+    // 安卓端不显示「网络设置」（内置解析引擎，无代理地址概念）
+    const settingGroups = computed(() => isEmbedded ? allSettingGroups.filter(g => g.key !== 'g3') : allSettingGroups)
+    const curSetting = ref('basic')
+    const builtinSources = [
+      { name: '溯音酷我 · 聚合音源', desc: '全平台搜歌兜底，FLAC/320K/128K 多码率', status: '初始化成功' },
+      { name: '酷我官方 · 直链源', desc: '搜索→rid→convert 官方链路', status: '可用' },
+      { name: '溯音163 · 网易源', desc: '网易云免费歌曲直链', status: '可用' }
+    ]
+    const themes = [
+      { key: 'green', label: '绿意盎然', color: '#3ec98a' },
+      { key: 'blue', label: '海阔天空', color: '#4a90e2' },
+      { key: 'purple', label: '紫气东来', color: '#9b7ede' },
+      { key: 'pink', label: '浪漫樱粉', color: '#ec6ea8' },
+      { key: 'orange', label: '暖阳橙', color: '#f0933a' },
+      { key: 'dark', label: '深邃夜空', color: '#2c3230' }
+    ]
+    const theme = ref(loadLS('theme', 'green'))
+    const curThemeLabel = computed(() => { const t = themes.find(x=>x.key===theme.value); return t ? t.label : '' })
+    const showAnim = ref(loadLS('showAnim', true))
+    const minToTray = ref(loadLS('minToTray', false))
+    const quality = ref(loadLS('quality', 'flac'))
+    const dlQuality = ref(loadLS('dlQuality', 'flac'))
+    const playMode = ref(loadLS('playMode', 0))
+    const playCfg = ref(Object.assign({ autoplay:false, rememberVolume:true, showLyric:true, autoNextOnError:true, defaultVolume:0.8 }, loadLS('playCfg', {})))
+    const qualityCfg = ref(Object.assign({ allowFallback:true, preferLossless:true }, loadLS('qualityCfg', {})))
+    const qualityLabel = computed(() => ({flac:'无损 FLAC', '320k':'高品 320K', '128k':'标准 128K'}[quality.value] || quality.value))
+
+    // 背景图
+    const bgImage = ref(loadLS('bgImage', ''))
+    const bgUrl = ref('')
+    const bgStyle = computed(() => bgImage.value ? { '--bg-img': 'url("'+bgImage.value+'")' } : {})
+
+    // 代理
+    const serverUrl = ref(''); const serverOk = ref(false)
+    const isElectron = !!(window.desktopAPI && window.desktopAPI.isElectron)
+
+    // 播放
+    const audio = new Audio()
+    const current = ref(null); const queue = ref([])
+    const playing = ref(false); const curTime = ref(0); const duration = ref(0)
+    const progress = computed(() => duration.value ? (curTime.value/duration.value*100) : 0)
+    const volume = ref(playCfg.value.rememberVolume ? playCfg.value.defaultVolume : 0.8)
+    const muted = ref(false); const seekVal = ref(0)
+    const showFull = ref(false); const resolvedQuality = ref('')
+    const modes = ['list','loop','single']; const modeIdx = ref(playMode.value)
+    const modeIconName = computed(() => ['repeat','one','order'][modeIdx.value] || 'repeat')
+    const modeLabel = computed(() => ['列表循环','单曲循环','顺序播放'][modeIdx.value])
+    const detailPlaylist = ref(null)
+    // 文件选择器（模板 ref，避免查询 DOM 时机问题）
+    const bgFileInput = ref(null); const sourceFileInput = ref(null)
+
+    function loadLS(k,def){try{const v=localStorage.getItem('xinghe_'+k);return v?JSON.parse(v):def}catch(e){return def}}
+    function saveLS(k,v){try{localStorage.setItem('xinghe_'+k,JSON.stringify(v))}catch(e){}}
+    function showToast(t){toast.value=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.value='',2200)}
+    function applyTheme(){
+      const r = document.documentElement.style
+      const colors = {
+        green:['#3ec98a','#2fb37a','#eafaf2','#f4fdf8'],
+        blue:['#4a90e2','#3a7bc8','#eaf2fd','#f5f9fe'],
+        purple:['#9b7ede','#8569c9','#f2edfd','#faf7fe'],
+        pink:['#ec6ea8','#d45590','#fdeaf3','#fef5f9'],
+        orange:['#f0933a','#d97b25','#fdf1e6','#fef8f1']
+      }
+      const c = colors[theme.value] || colors.green
+      r.setProperty('--green',c[0]); r.setProperty('--green-d',c[1]); r.setProperty('--green-l',c[2]); r.setProperty('--green-l2',c[3])
+    }
+    function setTheme(t){theme.value=t;saveLS('theme',t);applyTheme();showToast('主题已切换：'+curThemeLabel.value)}
+    function saveAllCfg(){
+      saveLS('showAnim',showAnim.value); saveLS('minToTray',minToTray.value)
+      saveLS('quality',quality.value); saveLS('dlQuality',dlQuality.value)
+      saveLS('playCfg',playCfg.value); saveLS('qualityCfg',qualityCfg.value); saveLS('playMode',playMode.value)
+    }
+    function notifyDesktop(){
+      try{ if(window.desktopAPI && window.desktopAPI.isElectron) window.desktopAPI.setPref({minToTray:minToTray.value}) }catch(e){}
+    }
+
+    // ---------- 背景图 ----------
+    function pickBgFile(){
+      const el = bgFileInput.value
+      if(!el){ showToast('页面未就绪，请稍后重试'); return }
+      el.value = ''; el.click()
+    }
+    function pickSourceFile(){
+      const el = sourceFileInput.value
+      if(el){ el.value = ''; el.click() }
+    }
+    function compressImage(file){
+      return new Promise((resolve)=>{
+        const reader = new FileReader()
+        reader.onerror = () => resolve('')
+        reader.onload = () => {
+          const raw = String(reader.result || '')
+          const img = new Image()
+          img.onload = () => {
+            try{
+              const max = 1600
+              const scale = Math.min(1, max / Math.max(img.width, img.height))
+              const w = Math.max(1, Math.round(img.width * scale))
+              const h = Math.max(1, Math.round(img.height * scale))
+              const c = document.createElement('canvas'); c.width = w; c.height = h
+              c.getContext('2d').drawImage(img, 0, 0, w, h)
+              const out = c.toDataURL('image/jpeg', 0.85)
+              resolve(out.length < raw.length ? out : raw)
+            }catch(err){ resolve(raw) }
+          }
+          img.onerror = () => resolve(raw)
+          img.src = raw
+        }
+        reader.readAsDataURL(file)
+      })
+    }
+    async function onBgFile(e){
+      const f = e.target && e.target.files && e.target.files[0]
+      if(!f) return
+      if(f.type && !/^image\//.test(f.type)){ showToast('请选择图片文件'); return }
+      try{
+        const data = await compressImage(f)
+        if(!data){ showToast('图片读取失败'); return }
+        bgImage.value = data
+        try{ localStorage.setItem('xinghe_bgImage', JSON.stringify(data)); showToast('背景已设置') }
+        catch(err){ showToast('背景已应用（图片较大，可能未保存）') }
+        if(e.target) e.target.value = ''
+      }catch(err){ showToast('选择图片失败：' + (err.message || err)) }
+    }
+    function applyBgUrl(){
+      const u=bgUrl.value.trim(); if(!u){showToast('请输入图片URL');return}
+      bgImage.value=u; saveLS('bgImage',u); showToast('背景已应用')
+    }
+    function clearBg(){ bgImage.value=''; saveLS('bgImage',''); showToast('已清除背景') }
+
+    // ---------- API ----------
+    function apiBase(){ return serverUrl.value ? serverUrl.value.replace(/\/$/,'') : '' }
+    async function api(path, params){
+      // 安卓端：直接调用内嵌解析引擎（不走 HTTP，无代理）
+      if(isEmbedded && window.XingheEmbedded.has(path)){
+        return await window.XingheEmbedded.call(path, params || {})
+      }
+      const u = new URL(apiBase()+path, location.href)
+      Object.entries(params||{}).forEach(([k,v])=>{if(v!==undefined&&v!==null)u.searchParams.set(k,v)})
+      const r = await fetch(u.toString(), { signal: AbortSignal.timeout(60000) })
+      return await r.json()
+    }
+    async function apiPost(path, body){
+      if(isEmbedded && window.XingheEmbedded.has(path)){
+        return await window.XingheEmbedded.call(path, body || {})
+      }
+      const r = await fetch(new URL(apiBase()+path, location.href).toString(), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+        signal: AbortSignal.timeout(60000)
+      })
+      return await r.json()
+    }
+    function proxyImg(url){
+      if(!url) return ''
+      if(url.startsWith('http://')) url=url.replace(/^http:/,'https:')
+      if(isEmbedded) return url   // 安卓端图片可直接加载，无需代理
+      return apiBase()+'/api/img?url='+encodeURIComponent(url)
+    }
+    async function checkServer(){
+      try{
+        if(isEmbedded){ const d = await window.XingheEmbedded.call('/api/health', {}); serverOk.value = d.code === 0; return }
+        const r=await fetch(apiBase()+'/api/health',{signal:AbortSignal.timeout(5000)});const d=await r.json();serverOk.value=d.code===0
+      }
+      catch(e){serverOk.value=false}
+    }
+    function saveSettings(){saveLS('server',serverUrl.value);checkServer();showToast('设置已保存')}
+
+    function go(t){
+      tab.value=t
+      if(t==='hall' && !hallPlaylists.value.length) loadPlaylists()
+      if(t==='rank' && !ranks.value.length) loadRanks()
+      if(t==='download') refreshDownloadDir()
+    }
+    function switchSource(k){curSource.value=k;if(keyword.value.trim())doSearch()}
+    function pickCat(c){hallCat.value=c;showCats=false;loadPlaylists()}
+
+    // ---------- 搜索（输入即自动搜索，清空即回到初始状态） ----------
+    let searchSeq = 0, searchTimer = null
+    async function doSearch(){
+      clearTimeout(searchTimer)
+      const kw = keyword.value.trim()
+      if(!kw){
+        searchSeq++
+        lastKeyword.value=''; searched.value=false; searching.value=false; searchResults.value=[]
+        return
+      }
+      if(tab.value!=='search') tab.value='search'
+      const seq = ++searchSeq
+      lastKeyword.value=kw; searched.value=true; searching.value=true
+      try{
+        const src = ['kw','kw2'].includes(curSource.value) ? 'kw' : 'wy'
+        const d=await api('/api/search',{q:kw,limit:30,source:src})
+        if(seq!==searchSeq) return
+        if(d.code===0){searchResults.value=d.data.songs;serverOk.value=true}
+        else showToast(d.message||'搜索失败')
+      }catch(e){
+        if(seq===searchSeq){showToast('连接服务失败');serverOk.value=false}
+      }
+      finally{ if(seq===searchSeq) searching.value=false }
+    }
+    function onKeywordInput(e){
+      const kw = String((e && e.target ? e.target.value : keyword.value) || '').trim()
+      clearTimeout(searchTimer)
+      if(!kw){ doSearch(); return }
+      searchTimer = setTimeout(()=>{ if(tab.value==='search') doSearch() }, 420)
+    }
+
+    // ---------- 歌单导入 ----------
+    function platformLabel(p){return {wy:'网易云音乐',qq:'QQ音乐',ximalaya:'喜马拉雅',qishui:'汽水音乐',kw:'酷我'}[p]||'未知平台'}
+    async function doImport(){
+      const raw=shareUrl.value.trim()
+      if(!raw){importMsg.value='请先粘贴分享链接';importErr.value=true;return}
+      importing.value=true;importMsg.value='正在解析歌单…'
+      try{
+        const d=await api('/api/playlist',{url:raw})
+        if(d.code===0){
+          detailPlaylist.value={...d.data}
+          showImportModal.value=false
+          tab.value='search';searched.value=false
+          importMsg.value='已导入 '+d.data.songs.length+' 首（'+platformLabel(d.data.platform)+'）';importErr.value=false
+          addHistoryPlaylist(d.data)
+          showToast('歌单导入成功：'+d.data.songs.length+' 首')
+        }else{importMsg.value=d.message||'导入失败';importErr.value=true;showToast(d.message||'导入失败')}
+      }catch(e){importMsg.value='连接服务失败';importErr.value=true;serverOk.value=false}
+      finally{importing.value=false}
+    }
+    function importShare(){ tab.value='search'; doImport() }
+    function importShareModal(){ doImport() }
+    function saveDetailPlaylist(){
+      const pl=detailPlaylist.value;if(!pl)return
+      const item={id:pl.id,name:pl.name,platform:pl.platform,cover:pl.cover,description:pl.description,songs:pl.songs}
+      const idx=savedPlaylists.value.findIndex(x=>x.id===item.id&&x.platform===item.platform)
+      if(idx>=0)savedPlaylists.value[idx]=item;else savedPlaylists.value.unshift(item)
+      saveLS('playlists',savedPlaylists.value);showToast('歌单已收藏到「我的歌单」')
+    }
+    function loadSaved(pl){detailPlaylist.value={...pl};addHistoryPlaylist(pl);showToast('已打开歌单')}
+    function delSaved(id){savedPlaylists.value=savedPlaylists.value.filter(x=>String(x.id)!==String(id));saveLS('playlists',savedPlaylists.value);showToast('已删除')}
+
+    // ---------- 历史 ----------
+    function addHistorySong(s){
+      if(!s||!s.name)return
+      historySongs.value=historySongs.value.filter(x=>!(x.name===s.name&&x.id===s.id))
+      historySongs.value.unshift({id:s.id,name:s.name,artists:s.artists,album:s.album,pic:s.pic,duration:s.duration,platform:s.platform})
+      if(historySongs.value.length>200)historySongs.value=historySongs.value.slice(0,200)
+      saveLS('historySongs',historySongs.value)
+    }
+    function addHistoryPlaylist(pl){
+      if(!pl||!pl.name)return
+      historyPlaylists.value=historyPlaylists.value.filter(x=>!(x.id===pl.id&&x.platform===pl.platform))
+      historyPlaylists.value.unshift({id:pl.id,name:pl.name,platform:pl.platform,cover:pl.cover,songs:pl.songs,at:Date.now()})
+      if(historyPlaylists.value.length>50)historyPlaylists.value=historyPlaylists.value.slice(0,50)
+      saveLS('historyPlaylists',historyPlaylists.value)
+    }
+    function removeHistoryPl(pl){historyPlaylists.value=historyPlaylists.value.filter(x=>x!==pl);saveLS('historyPlaylists',historyPlaylists.value)}
+    function clearHistory(){historySongs.value=[];historyPlaylists.value=[];saveLS('historySongs',[]);saveLS('historyPlaylists',[]);showToast('历史已清空')}
+    function fmtDate(ts){const d=new Date(ts);return (d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+
+    // ---------- 音乐馆 ----------
+    async function loadPlaylists(){
+      hallLoading.value=true
+      try{
+        const d=await api('/api/playlists',{cat:hallCat.value,order:hallSort.value,limit:30})
+        if(d.code===0)hallPlaylists.value=d.data.list
+        else showToast(d.message||'加载歌单失败')
+      }catch(e){showToast('加载歌单失败')}
+      finally{hallLoading.value=false}
+      try{const c=await api('/api/categories');if(c.code===0)categories.value=c.data}catch(e){}
+    }
+    function openPlaylist(pl){
+      api('/api/playlist',{id:pl.id,platform:pl.platform||'wy'}).then(d=>{
+        if(d.code===0){detailPlaylist.value=d.data;addHistoryPlaylist(d.data)}
+        else showToast('打开歌单失败：'+(d.message||''))
+      }).catch(()=>showToast('连接服务失败'))
+    }
+
+    // ---------- 排行榜 ----------
+    async function loadRanks(){
+      try{
+        const d=await api('/api/toplist');if(d.code===0)ranks.value=d.data.list
+        if(ranks.value.length) openRank(ranks.value[0])
+      }catch(e){showToast('加载榜单失败')}
+    }
+    function openRank(r){
+      curRank.value=r;rankSongs.value=[]
+      api('/api/playlist',{id:r.id,platform:'wy'}).then(d=>{if(d.code===0)rankSongs.value=d.data.songs}).catch(()=>{})
+    }
+
+    // ---------- 收藏 ----------
+    function isFav(s){return favorites.value.some(x=>x.name===s.name&&x.id===s.id)}
+    function toggleFav(s){
+      const idx=favorites.value.findIndex(x=>x.name===s.name&&x.id===s.id)
+      if(idx>=0){favorites.value.splice(idx,1);showToast('已取消收藏')}
+      else{favorites.value.unshift({id:s.id,name:s.name,artists:s.artists,album:s.album,pic:s.pic,duration:s.duration,platform:s.platform});showToast('已收藏')}
+      saveLS('favorites',favorites.value)
+    }
+
+    // ---------- 下载（桌面端/安卓端均直接保存到目录） ----------
+    const filteredDownloads = computed(()=>downloads.value.filter(d=>dlFilter.value==='all'||d.status===dlFilter.value))
+    async function refreshDownloadDir(){
+      if(isElectron){
+        try{ downloadDir.value=await window.desktopAPI.getDownloadDir() }
+        catch(e){ downloadDir.value='默认下载目录' }
+      }else if(isEmbedded){
+        const plugin = nativeDownloadPlugin()
+        if(plugin && typeof plugin.getDirectory === 'function'){
+          try{
+            const d = await plugin.getDirectory()
+            if(d && d.name){ downloadDir.value = d.name; androidDlName.value = d.custom ? d.name : ''; saveLS('androidDlName', androidDlName.value) }
+          }catch(e){ downloadDir.value = androidDlName.value || '下载/星河音乐' }
+        }else{
+          downloadDir.value = androidDlName.value || '下载/星河音乐'
+        }
+      }
+      else{ downloadDir.value='浏览器模式（走下载链接）' }
+    }
+    async function chooseDownloadDir(){
+      if(isElectron){
+        const dir=await window.desktopAPI.chooseDownloadDir()
+        if(dir){downloadDir.value=dir;showToast('下载目录已设为：'+dir)}
+      }else if(isEmbedded){
+        const plugin = nativeDownloadPlugin()
+        if(!plugin || typeof plugin.chooseDirectory !== 'function'){ showToast('当前版本不支持选择目录，请更新 APK'); return }
+        try{
+          const d = await plugin.chooseDirectory()
+          if(d && d.name){
+            downloadDir.value = d.name; androidDlName.value = d.name; saveLS('androidDlName', d.name)
+            showToast('下载目录已设为：'+d.name)
+          }
+        }catch(e){
+          const msg = (e && (e.message || e.errorMessage)) || ''
+          if(!/取消|cancel/i.test(msg)) showToast('选择目录失败：'+(msg||'未知错误'))
+        }
+      }else{showToast('浏览器模式不支持选择目录，请使用桌面端或安卓端')}
+    }
+    async function resetDownloadDir(){
+      if(!isEmbedded) return
+      const plugin = nativeDownloadPlugin()
+      try{
+        if(plugin && typeof plugin.resetDirectory === 'function') await plugin.resetDirectory()
+        downloadDir.value = '下载/星河音乐'; androidDlName.value = ''; saveLS('androidDlName','')
+        showToast('已恢复默认下载目录：下载/星河音乐')
+      }catch(e){ showToast('恢复默认失败') }
+    }
+    function openDownloadDir(){
+      if(isElectron){ window.desktopAPI.openDownloadDir() }
+      else if(isEmbedded){ showToast('文件保存在：' + (downloadDir.value || '下载/星河音乐')) }
+    }
+
+    async function saveDownloadTask(item, s, quality){
+      try{
+        const d=await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',platform:s.platform||'wy',quality})
+        if(d.code!==0||!d.data.url)throw new Error(d.message||'无法解析链接')
+        if(isElectron){
+          const res=await window.desktopAPI.saveDownload({url:d.data.url,name:s.name,artists:s.artists,id:s.id||'',platform:s.platform||'wy',quality:d.data.quality||quality})
+          if(res.ok){item.status='done';item.statusText='已完成';item.path=res.path}
+          else{item.status='error';item.statusText=res.error||'保存失败'}
+        }else if(isEmbedded){
+          const plugin = nativeDownloadPlugin()
+          if(!plugin || typeof plugin.download !== 'function') throw new Error('当前客户端版本不支持下载，请安装新版 APK')
+          const realQ = d.data.quality || quality
+          const ext = /flac|ape|wav|lossless/i.test(realQ) ? '.flac' : '.mp3'
+          const safe = String(s.name||'歌曲').replace(/[\\/:*?"<>|]/g,'_')
+          const artist = String(s.artists||s.artist||'').replace(/[\\/:*?"<>|]/g,'_').slice(0,40)
+          const filename = safe + (artist ? (' - ' + artist) : '') + ext
+          const mime = ext === '.flac' ? 'audio/flac' : 'audio/mpeg'
+          item.statusText = '正在下载…'
+          let res
+          try{
+            res = await plugin.download({url:d.data.url, filename, mime})
+          }catch(err1){
+            // 直链可能过期（410），强制刷新重新解析后重试一次
+            const d2 = await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',platform:s.platform||'wy',quality,refresh:'1'})
+            if(d2.code!==0 || !d2.data || !d2.data.url) throw err1
+            res = await plugin.download({url:d2.data.url, filename, mime})
+          }
+          if(res && res.ok){
+            item.status='done';item.statusText='已完成'
+            item.path = res.path || filename
+            item.href = ''
+          }else throw new Error('保存失败')
+        }else{
+          // 浏览器模式：生成下载链接，由用户确认保存位置
+          item.href='/api/download?id='+encodeURIComponent(s.id||'')+'&name='+encodeURIComponent(s.name)+'&artists='+encodeURIComponent(s.artists||'')+'&platform='+encodeURIComponent(s.platform||'wy')+'&quality='+encodeURIComponent(quality)
+          item.status='done';item.statusText='点击下载'
+          const a=document.createElement('a');a.href=item.href;a.download=s.name;document.body.appendChild(a);a.click();a.remove()
+        }
+      }catch(e){
+        item.status='error';item.statusText=(e && (e.message || e.errorMessage)) || e.message || '下载失败'
+      }
+      saveLS('downloads',downloads.value)
+    }
+    async function downloadSong(s){
+      const q=dlQuality.value
+      const item={key:Date.now()+'_'+Math.random().toString(36).slice(2,6),id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy',quality:q,status:'downloading',statusText:'解析音源…',href:'',path:''}
+      downloads.value.unshift(item);saveLS('downloads',downloads.value)
+      showToast('开始下载：'+s.name)
+      await saveDownloadTask(item,s,q)
+      if(item.status==='done') showToast('下载完成：'+s.name)
+      else if(item.status==='error') showToast('下载失败：'+item.statusText)
+    }
+    function retryDownload(d){
+      d.status='downloading';d.statusText='重试中…';saveLS('downloads',downloads.value)
+      saveDownloadTask(d,{id:d.id||'',name:d.name,artists:d.artists,platform:d.platform||'wy'},d.quality)
+    }
+    async function downloadAll(){
+      const pl=detailPlaylist.value; if(!pl||!pl.songs.length)return
+      showToast('开始批量下载 '+pl.songs.length+' 首（后台顺序进行）')
+      for(const s of pl.songs){ await downloadSong(s) }
+      showToast('批量下载结束')
+    }
+
+    // ---------- 自定义音源导入 ----------
+    function srcMsg(t,err){sourceMsg.value=t;sourceErr.value=!!err}
+    async function registerSource(code,label){
+      srcImporting.value=true;srcMsg('正在验证音源脚本…')
+      try{
+        const res=await apiPost('/api/source/register',{code,label})
+        if(res.code===0){
+          const s={id:res.data.id,name:res.data.name,version:res.data.version,platforms:res.data.platforms,enabled:true}
+          const idx=customSources.value.findIndex(x=>x.id===s.id)
+          if(idx>=0)customSources.value[idx]=s;else customSources.value.unshift(s)
+          saveLS('customSources',customSources.value)
+          srcMsg('导入成功：'+s.name+'（'+(s.platforms||[]).join('/')+'）',false)
+          showToast('音源已导入：'+s.name)
+        }else{srcMsg(res.message||'导入失败',true)}
+      }catch(e){srcMsg('导入失败：'+e.message,true)}
+      finally{srcImporting.value=false}
+    }
+    async function importSourceUrl(){
+      const u=sourceUrl.value.trim(); if(!u){srcMsg('请输入在线音源URL',true);return}
+      srcImporting.value=true;srcMsg('正在获取在线音源…')
+      try{
+        const d=await api('/api/source/fetch',{url:u})
+        if(d.code!==0||!d.data.text)throw new Error(d.message||'获取失败')
+        srcImporting.value=false
+        await registerSource(d.data.text, u.split('/').pop()||'在线音源')
+      }catch(e){srcMsg('在线导入失败：'+e.message,true);srcImporting.value=false}
+    }
+    function onSourceFile(e){
+      const f=e.target.files[0]; if(!f)return
+      const reader=new FileReader()
+      reader.onload=()=>registerSource(reader.result,f.name.replace(/\.js$/i,''))
+      reader.readAsText(f)
+      e.target.value=''
+    }
+    async function toggleSource(s){
+      try{await apiPost('/api/source/toggle',{id:s.id,enabled:s.enabled})}
+      catch(e){}
+      saveLS('customSources',customSources.value);showToast(s.enabled?'已启用':'已禁用')
+    }
+    async function removeSource(s){
+      try{await apiPost('/api/source/remove',{id:s.id})}catch(e){}
+      customSources.value=customSources.value.filter(x=>x.id!==s.id)
+      saveLS('customSources',customSources.value);showToast('已删除音源')
+    }
+    async function syncSources(){
+      // 把本地保存的音源列表同步到后端（后端重启后持久化在 data/custom_sources.json）
+      try{const d=await api('/api/source/list');if(d.code===0){
+        const remote=d.data
+        const merged=remote.map(r=>{
+          const local=customSources.value.find(x=>x.id===r.id)
+          return Object.assign({},r,{enabled:local?local.enabled:r.enabled})
+        })
+        customSources.value=merged;saveLS('customSources',merged)
+      }}catch(e){}
+    }
+
+    // ---------- 播放 ----------
+    async function playSong(s,list){
+      current.value=s;queue.value=list||[s]
+      addHistorySong(s)
+      loadLyric(s)
+      await resolveAndPlay(s)
+    }
+    async function resolveAndPlay(s){
+      resolvedQuality.value='正在解析音源…'
+      try{
+        const d=await api('/api/url',{
+          id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',
+          platform:(s.platform==='kw'?'kw':'wy'), quality:quality.value
+        })
+        if(d.code===0&&d.data.url){
+          audio.src=d.data.url;audio.volume=muted.value?0:volume.value
+          await audio.play();playing.value=true
+          resolvedQuality.value=(d.data.quality||'').toUpperCase()+' · '+d.data.source
+          serverOk.value=true
+        }else{resolvedQuality.value='解析失败';showToast(d.message||'无法解析播放链接')}
+      }catch(e){resolvedQuality.value='解析失败';showToast('连接服务失败');serverOk.value=false}
+    }
+    function togglePlay(){
+      if(!current.value)return
+      if(playing.value){audio.pause();playing.value=false}
+      else audio.play().then(()=>playing.value=true).catch(()=>{})
+    }
+    function next(){
+      if(!queue.value.length)return
+      const i=queue.value.findIndex(x=>x.name===current.value.name&&x.id===current.value.id)
+      let n
+      if(modeIdx.value===1)n=queue.value[i>=0?i:0]
+      else if(modeIdx.value===2)n=queue.value[(i+1)%queue.value.length]
+      else n=queue.value[(i+1)%queue.value.length]
+      if(n)playSong(n,queue.value)
+    }
+    function prev(){
+      if(!queue.value.length)return
+      const i=queue.value.findIndex(x=>x.name===current.value.name&&x.id===current.value.id)
+      const n=queue.value[(i-1+queue.value.length)%queue.value.length]
+      if(n)playSong(n,queue.value)
+    }
+    function cycleMode(){modeIdx.value=(modeIdx.value+1)%modes.length;playMode.value=modeIdx.value;saveAllCfg();showToast('播放模式：'+modeLabel.value)}
+    function onSeek(){if(duration.value){audio.currentTime=seekVal.value;curTime.value=seekVal.value}}
+    function onSeekClick(e){if(!duration.value)return;const r=e.currentTarget.getBoundingClientRect();const p=(e.clientX-r.left)/r.width;audio.currentTime=p*duration.value}
+    function applyVolume(){audio.volume=muted.value?0:volume.value;if(playCfg.value.rememberVolume){playCfg.value.defaultVolume=volume.value;saveLS('playCfg',playCfg.value)}}
+
+    audio.addEventListener('timeupdate',()=>{curTime.value=audio.currentTime;seekVal.value=Math.floor(audio.currentTime)})
+    audio.addEventListener('loadedmetadata',()=>{duration.value=audio.duration||0})
+    audio.addEventListener('ended',()=>{if(modeIdx.value===1){audio.currentTime=0;audio.play()}else next()})
+    audio.addEventListener('error',()=>{if(current.value){showToast('音频加载失败');if(playCfg.value.autoNextOnError)next()}})
+
+    // ---------- 歌词 ----------
+    const lyrics = ref([]); const lyricLoading = ref(false); const lrcBox = ref(null)
+    let lrcEls = []; let lyricReq = 0
+    function setLrcEl(el,i){ if(el) lrcEls[i]=el; else lrcEls[i]=undefined }
+    const lyricIndex = computed(()=>{
+      const arr=lyrics.value, t=curTime.value
+      let idx=-1
+      for(let i=0;i<arr.length;i++){ if(arr[i].t<=t+0.2) idx=i; else break }
+      return idx
+    })
+    function parseLrc(text){
+      if(!text) return []
+      const out=[]; const re=/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g
+      String(text).split(/\r?\n/).forEach(line=>{
+        const times=[]; let m; re.lastIndex=0
+        while((m=re.exec(line))){
+          const min=+m[1], sec=+m[2]
+          let frac=0
+          if(m[3]) frac = m[3].length>=3 ? +m[3]/1000 : +m[3]/100
+          times.push(min*60+sec+frac)
+        }
+        const txt=line.replace(re,'').trim()
+        if(!txt||!times.length) return
+        times.forEach(t=>out.push({t,text:txt}))
+      })
+      out.sort((a,b)=>a.t-b.t)
+      const res=[]
+      for(const x of out){ if(res.length && Math.abs(res[res.length-1].t-x.t)<0.02) continue; res.push(x) }
+      return res
+    }
+    async function loadLyric(s){
+      const rid=++lyricReq
+      lyrics.value=[]; lrcEls=[]
+      if(lrcBox.value) lrcBox.value.scrollTop=0
+      if(!s||!s.name){ lyricLoading.value=false; return }
+      lyricLoading.value=true
+      try{
+        const d=await api('/api/lyric',{id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy'})
+        if(rid!==lyricReq) return
+        if(d.code===0&&d.data){
+          let arr=parseLrc(d.data.lyric||'')
+          if(!arr.length&&d.data.tlyric) arr=parseLrc(d.data.tlyric)
+          lyrics.value=arr
+        }
+      }catch(e){ /* 无歌词 */ }
+      finally{ if(rid===lyricReq) lyricLoading.value=false }
+    }
+    function seekLyric(l){
+      if(!l) return
+      const t = (duration.value && duration.value>0) ? Math.min(l.t, Math.max(0, duration.value-0.2)) : l.t
+      audio.currentTime=t; curTime.value=t
+    }
+    function scrollToLyric(i,smooth){
+      const box=lrcBox.value, el=lrcEls[i]
+      if(!box||!el) return
+      const top=el.offsetTop-box.clientHeight/2+el.offsetHeight/2
+      box.scrollTo({top:Math.max(0,top), behavior: smooth===false?'auto':'smooth'})
+    }
+    watch(lyricIndex, i=>{ if(!showFull.value||i<0) return; nextTick(()=>scrollToLyric(i)) })
+    watch(showFull, v=>{
+      if(!v) return
+      setTimeout(()=>{
+        if(lyricIndex.value>=0) scrollToLyric(lyricIndex.value,false)
+        else if(lrcBox.value) lrcBox.value.scrollTop=0
+      }, 80)
+    })
+
+    function fmtTime(s){s=Math.floor(s||0);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+    function fmtCount(n){n=Number(n)||0;return n>=10000?(n/10000).toFixed(1)+'万':String(n)}
+
+    watch(bgImage, v => saveLS('bgImage',v))
+    watch(playMode, v => { modeIdx.value = v })
+
+    onMounted(()=>{
+      const saved=loadLS('server','')
+      if(saved)serverUrl.value=saved
+      applyTheme();checkServer()
+      refreshDownloadDir();syncSources()
+      if(tab.value==='hall') loadPlaylists()
+      setInterval(checkServer,30000)
+    })
+
+    return {
+      tab, go, sources, curSource, searchView, keyword, lastKeyword, searched, searching, searchResults,
+      shareUrl, importMsg, importErr, importing, showImportModal, toast, platformLabel,
+      hallSort, hallCat, hallPlaylists, showCats, hallLoading, categories, pickCat,
+      ranks, curRank, rankSongs, favView, favorites, savedPlaylists,
+      hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
+      downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
+      settingGroups, curSetting, builtinSources, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
+      playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting,
+      importSourceUrl, onSourceFile, toggleSource, removeSource,
+      bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,
+      serverUrl, serverOk, isElectron, isEmbedded, isTouch, androidDlName,
+      current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality,
+      modeIconName, modeLabel, detailPlaylist,
+      lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,
+      apiBase, proxyImg, checkServer, saveSettings, saveAllCfg, setTheme, notifyDesktop, switchSource,
+      doSearch, onKeywordInput, importShare, importShareModal, saveDetailPlaylist, loadSaved, delSaved, loadPlaylists, openPlaylist, loadRanks, openRank,
+      isFav, toggleFav, downloadSong, playSong, togglePlay, next, prev, cycleMode, onSeek, onSeekClick, applyVolume,
+      fmtTime, fmtCount
+    }
+  }
+})
+app.component('Icon', Icon)
+app.mount('#app')

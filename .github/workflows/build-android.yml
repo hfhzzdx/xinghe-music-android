@@ -1,0 +1,97 @@
+name: 构建安卓 APK (已签名 Release)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 安装 Capacitor 依赖
+        run: npm install --no-save --ignore-scripts @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: 添加安卓平台
+        run: npx cap add android
+
+      - name: 同步 Web 资源（含内嵌解析引擎）
+        run: npx cap sync android
+
+      - name: 还原签名密钥
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::缺少 ANDROID_KEYSTORE_BASE64 secret，无法构建已签名 APK"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > android/app/release.keystore
+
+      - name: 注入补丁（arm64 / 明文网络 / 原生下载插件 / 签名配置）
+        run: |
+          cd android
+          python3 ../scripts/patch_android.py
+          chmod +x gradlew
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
+      - name: 构建已签名 Release APK
+        env:
+          XINGHE_KEYSTORE_PATH: release.keystore
+          XINGHE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          XINGHE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          XINGHE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: cd android && ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: 列出产物并校验签名
+        run: |
+          ls -lh android/app/build/outputs/apk/release/
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          echo "apksigner: $APKSIGNER"
+          for f in android/app/build/outputs/apk/release/*.apk; do
+            echo "== 校验 $f =="
+            "$APKSIGNER" verify --print-certs "$f"
+          done
+
+      - name: 读取版本号
+        id: ver
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: xinghe-music-android-release
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: 发布到 GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -e
+          TAG="v${VERSION}"
+          mkdir -p release-apks
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "release-apks/星河音乐-${VERSION}-android-arm64.apk"
+          cp android/app/build/outputs/apk/release/app-universal-release.apk "release-apks/星河音乐-${VERSION}-android-universal.apk"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "星河音乐 v${VERSION}" --notes "星河音乐 v${VERSION} 自动构建发布：Android 已签名 APK（arm64 / universal），Windows 安装包见资产列表。"
+          fi
+          gh release upload "$TAG" release-apks/*.apk --clobber
