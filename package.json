@@ -1,6 +1,6 @@
 {
   "name": "xinghe-music-android",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "星河音乐 Android 客户端（内嵌解析引擎，安装即用，无需代理）",
   "private": true
 }

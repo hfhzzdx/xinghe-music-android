@@ -182,4 +182,22 @@ else:
     else:
         print('原生插件均已注册，跳过')
 
+    # 关闭 WebView 的 HTTP 缓存：覆盖安装新 APK 后立即加载新版前端资源，避免仍显示旧版本界面
+    src = open(ma, encoding='utf-8').read()
+    if 'LOAD_NO_CACHE' not in src:
+        no_cache = (
+            '        try {\n'
+            '            if (getBridge() != null && getBridge().getWebView() != null) {\n'
+            '                getBridge().getWebView().getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);\n'
+            '            }\n'
+            '        } catch (Exception e) {}\n'
+        )
+        if 'super.onCreate(savedInstanceState);' in src:
+            src = src.replace('super.onCreate(savedInstanceState);\n',
+                              'super.onCreate(savedInstanceState);\n' + no_cache, 1)
+            open(ma, 'w', encoding='utf-8').write(src)
+            print('已关闭 WebView 缓存（升级后立即生效新版界面）')
+        else:
+            print('警告: 未找到 super.onCreate，跳过 WebView 缓存设置')
+
 print('patch_android 完成')
