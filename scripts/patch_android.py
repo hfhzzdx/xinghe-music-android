@@ -113,6 +113,7 @@ extra_perms = [
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.POST_NOTIFICATIONS',
+    'android.permission.RECORD_AUDIO',  # 听歌识曲麦克风采集
 ]
 perm_lines = ''
 for pn in extra_perms:
