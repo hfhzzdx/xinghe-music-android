@@ -25,6 +25,7 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -33,6 +34,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLDecoder;
+import android.util.Base64;
 
 /**
  * 星河音乐安卓原生下载插件
@@ -180,7 +182,10 @@ public class XingheDownloadPlugin extends Plugin {
         final String urlStr = call.getString("url");
         final String filename = call.getString("filename", "music.mp3");
         final String mime = call.getString("mime", "audio/mpeg");
-        if (urlStr == null || urlStr.isEmpty()) {
+        final String dataStr = call.getString("data");
+        final String lyricText = call.getString("lyricText");
+        final String lyricFilenameReq = call.getString("lyricFilename");
+        if ((urlStr == null || urlStr.isEmpty()) && (dataStr == null || dataStr.isEmpty())) {
             call.reject("缺少下载链接");
             return;
         }
@@ -190,62 +195,38 @@ public class XingheDownloadPlugin extends Plugin {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
-                conn = openConnection(urlStr, 0);
-                int code = conn.getResponseCode();
-                if (code >= 400) throw new IOException("HTTP " + code);
-                InputStream in = new BufferedInputStream(conn.getInputStream());
-
-                String savedName = filename;
-                String where;
-                if (!effectiveTree.isEmpty()) {
-                    // 用户通过 SAF 选择的目录
-                    Uri treeUri = Uri.parse(effectiveTree);
-                    Uri parentDoc = DocumentsContract.buildDocumentUriUsingTree(
-                        treeUri, DocumentsContract.getTreeDocumentId(treeUri));
-                    Uri doc = DocumentsContract.createDocument(getContext().getContentResolver(), parentDoc, mime, filename);
-                    if (doc == null) throw new IOException("无法在所选目录创建文件");
-                    OutputStream os = getContext().getContentResolver().openOutputStream(doc);
-                    if (os == null) throw new IOException("无法写入所选目录");
-                    copy(in, os);
-                    os.close();
-                    in.close();
-                    savedName = lastName(doc);
-                    String dirName = savedTreeName();
-                    where = dirName.isEmpty() ? displayName(treeUri) : dirName;
-                } else if (Build.VERSION.SDK_INT >= 29) {
-                    // 公共下载目录（MediaStore，无需存储权限）
-                    ContentValues values = new ContentValues();
-                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
-                    values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + DEFAULT_SUBDIR);
-                    values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                    Uri item = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                    if (item == null) throw new IOException("无法创建下载文件");
-                    OutputStream os = getContext().getContentResolver().openOutputStream(item);
-                    if (os == null) throw new IOException("无法写入下载文件");
-                    copy(in, os);
-                    os.close();
-                    in.close();
-                    values.clear();
-                    values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                    getContext().getContentResolver().update(item, values, null, null);
-                    where = "下载/" + DEFAULT_SUBDIR;
+                InputStream in;
+                if (dataStr != null && !dataStr.isEmpty()) {
+                    int comma = dataStr.indexOf(',');
+                    if (comma < 0) throw new IOException("无效的文件数据");
+                    in = new ByteArrayInputStream(Base64.decode(dataStr.substring(comma + 1), Base64.DEFAULT));
                 } else {
-                    // Android 9 及以下
-                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), DEFAULT_SUBDIR);
-                    if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建下载目录");
-                    File outFile = new File(dir, filename);
-                    String base = filename, ext = "";
-                    int dot = filename.lastIndexOf('.');
-                    if (dot > 0) { base = filename.substring(0, dot); ext = filename.substring(dot); }
-                    int n = 1;
-                    while (outFile.exists()) { outFile = new File(dir, base + " (" + (n++) + ")" + ext); }
-                    FileOutputStream fos = new FileOutputStream(outFile);
-                    copy(in, fos);
-                    fos.close();
-                    in.close();
-                    savedName = outFile.getName();
-                    where = "下载/" + DEFAULT_SUBDIR;
+                    conn = openConnection(urlStr, 0);
+                    int code = conn.getResponseCode();
+                    if (code >= 400) throw new IOException("HTTP " + code);
+                    in = new BufferedInputStream(conn.getInputStream());
+                }
+                String[] saved = saveStream(in, filename, mime, effectiveTree);
+                String savedName = saved[0];
+                String where = saved[1];
+
+                // 同名 .lrc 歌词与音频保存在同一目录，供本地音乐库扫描时自动匹配
+                String lyricPath = "";
+                boolean lyricOk = false;
+                if (lyricText != null && lyricText.matches("(?s).*\\[\\d{1,3}:\\d{1,2}.*")) {
+                    try {
+                        String lrcName = (lyricFilenameReq != null && !lyricFilenameReq.isEmpty())
+                            ? lyricFilenameReq : (savedName.replaceFirst("\\.[^.]+$", "") + ".lrc");
+                        String savedBase = savedName.replaceFirst("\\.[^.]+$", "");
+                        String reqBase = filename.replaceFirst("\\.[^.]+$", "");
+                        if (lrcName.equals(reqBase + ".lrc") && !savedBase.equals(reqBase)) {
+                            lrcName = savedBase + ".lrc";
+                        }
+                        byte[] lrcBytes = lyricText.getBytes("UTF-8");
+                        String[] l = saveStream(new ByteArrayInputStream(lrcBytes), lrcName, "text/plain", effectiveTree);
+                        lyricOk = true;
+                        lyricPath = where + "/" + l[0];
+                    } catch (Exception ignored) { /* 歌词失败不影响音频下载结果 */ }
                 }
 
                 JSObject ret = new JSObject();
@@ -253,6 +234,8 @@ public class XingheDownloadPlugin extends Plugin {
                 ret.put("filename", savedName);
                 ret.put("dir", where);
                 ret.put("path", where + "/" + savedName);
+                ret.put("lyricOk", lyricOk);
+                ret.put("lyricPath", lyricPath);
                 finish(call, ret, null);
             } catch (Exception e) {
                 if (conn != null) conn.disconnect();
@@ -260,6 +243,57 @@ public class XingheDownloadPlugin extends Plugin {
                 finish(call, null, (msg == null || msg.isEmpty()) ? "下载失败" : msg);
             }
         }, "xinghe-download").start();
+    }
+
+    // 将输入流写入用户选择的目录 / 公共下载目录；返回 {实际文件名, 所在目录名}
+    private String[] saveStream(InputStream in, String filename, String mime, String effectiveTree) throws IOException {
+        String savedName = filename;
+        String where;
+        if (!effectiveTree.isEmpty()) {
+            // 用户通过 SAF 选择的目录
+            Uri treeUri = Uri.parse(effectiveTree);
+            Uri parentDoc = DocumentsContract.buildDocumentUriUsingTree(
+                treeUri, DocumentsContract.getTreeDocumentId(treeUri));
+            Uri doc = DocumentsContract.createDocument(getContext().getContentResolver(), parentDoc, mime, filename);
+            if (doc == null) throw new IOException("无法在所选目录创建文件");
+            OutputStream os = getContext().getContentResolver().openOutputStream(doc);
+            if (os == null) throw new IOException("无法写入所选目录");
+            try { copy(in, os); } finally { os.close(); in.close(); }
+            savedName = lastName(doc);
+            String dirName = savedTreeName();
+            where = dirName.isEmpty() ? displayName(treeUri) : dirName;
+        } else if (Build.VERSION.SDK_INT >= 29) {
+            // 公共下载目录（MediaStore，无需存储权限）
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + DEFAULT_SUBDIR);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri item = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (item == null) throw new IOException("无法创建下载文件");
+            OutputStream os = getContext().getContentResolver().openOutputStream(item);
+            if (os == null) throw new IOException("无法写入下载文件");
+            try { copy(in, os); } finally { os.close(); in.close(); }
+            values.clear();
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            getContext().getContentResolver().update(item, values, null, null);
+            where = "下载/" + DEFAULT_SUBDIR;
+        } else {
+            // Android 9 及以下
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), DEFAULT_SUBDIR);
+            if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建下载目录");
+            File outFile = new File(dir, filename);
+            String base = filename, ext = "";
+            int dot = filename.lastIndexOf('.');
+            if (dot > 0) { base = filename.substring(0, dot); ext = filename.substring(dot); }
+            int n = 1;
+            while (outFile.exists()) { outFile = new File(dir, base + " (" + (n++) + ")" + ext); }
+            FileOutputStream fos = new FileOutputStream(outFile);
+            try { copy(in, fos); } finally { fos.close(); in.close(); }
+            savedName = outFile.getName();
+            where = "下载/" + DEFAULT_SUBDIR;
+        }
+        return new String[]{savedName, where};
     }
 
     private HttpURLConnection openConnection(String urlStr, int depth) throws IOException {
