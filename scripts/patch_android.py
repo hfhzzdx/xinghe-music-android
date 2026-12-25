@@ -2,7 +2,8 @@
 """构建前补丁：为 Capacitor 生成的安卓工程注入
 1) arm64-v8a splits
 2) 明文网络 + 旧版 Android 存储权限
-3) 原生下载插件 XingheDownloadPlugin（目录选择 + 保存到本地）
+3) 原生插件：XingheDownloadPlugin（下载保存）、XingheMediaPlugin（媒体会话）、
+   XingheLocalPlugin（本地音乐文件夹选择/递归扫描/回环流式播放）
 4) Release 签名配置（keystore 由 CI 从 GitHub Secrets 还原）
 
 在 android/ 目录下运行：python ../scripts/patch_android.py
@@ -151,7 +152,7 @@ if not main_activities:
     print('警告: 未找到 MainActivity.java，跳过插件注入')
 else:
     java_dir = os.path.dirname(main_activities[0])
-    for cls in ('XingheDownloadPlugin', 'XingheMediaPlugin', 'XinghePlayService'):
+    for cls in ('XingheDownloadPlugin', 'XingheMediaPlugin', 'XinghePlayService', 'XingheLocalPlugin'):
         p_src = os.path.join(plugins_dir, cls + '.java')
         if os.path.exists(p_src):
             shutil.copyfile(p_src, os.path.join(java_dir, cls + '.java'))
@@ -161,7 +162,7 @@ else:
 
     ma = main_activities[0]
     src = open(ma, encoding='utf-8').read()
-    missing = [c for c in ('XingheDownloadPlugin', 'XingheMediaPlugin') if c not in src]
+    missing = [c for c in ('XingheDownloadPlugin', 'XingheMediaPlugin', 'XingheLocalPlugin') if c not in src]
     if missing:
         reg = ''.join('        registerPlugin(%s.class);\n' % c for c in missing)
         if 'super.onCreate(savedInstanceState);' in src:
