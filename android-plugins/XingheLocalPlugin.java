@@ -63,6 +63,7 @@ public class XingheLocalPlugin extends Plugin {
     private static final String[] AUDIO_EXTS = {
         "mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "wma", "aiff", "aif", "ape", "mka"
     };
+    private static final java.util.regex.Pattern LRC_TIME = java.util.regex.Pattern.compile("\\[\\d{1,3}:\\d{1,2}");
 
     private final Object scanLock = new Object();
     private final Map<Integer, StreamInfo> streams = new ConcurrentHashMap<>();
@@ -276,30 +277,33 @@ public class XingheLocalPlugin extends Plugin {
     private ScanResult scanAll(String folderUri, List<String> imports) {
         ScanResult sr = new ScanResult();
         Map<String, String> lrcMap = new ConcurrentHashMap<>();
+        Map<String, String> txtMap = new ConcurrentHashMap<>();
         Set<String> seenUris = new HashSet<>();
         if (folderUri != null && !folderUri.isEmpty()) {
             try {
                 Uri treeUri = Uri.parse(folderUri);
                 String rootId = DocumentsContract.getTreeDocumentId(treeUri);
-                walkTree(treeUri, rootId, "", sr.entries, lrcMap, seenUris, 0);
+                walkTree(treeUri, rootId, "", sr.entries, lrcMap, txtMap, seenUris, 0);
             } catch (Exception ignored) { }
         }
         for (String s : imports) {
             try {
                 Uri u = Uri.parse(s);
-                scanImported(u, sr.entries, lrcMap, seenUris);
+                scanImported(u, sr.entries, lrcMap, txtMap, seenUris);
             } catch (Exception ignored) { }
         }
         for (Entry e : sr.entries) {
             String key = stripExt(e.path).toLowerCase(Locale.ROOT);
             String txt = lrcMap.get(key);
+            // 兼容旧版本下载的歌词被系统改名为同名 .txt（内容含 LRC 时间轴才算歌词），.lrc 始终优先
+            if (txt == null || txt.isEmpty()) txt = txtMap.get(key);
             if (txt != null && !txt.isEmpty()) e.lyricText = txt;
         }
         return sr;
     }
 
     private void walkTree(Uri treeUri, String parentDocId, String prefix, List<Entry> out,
-                          Map<String, String> lrcMap, Set<String> seenUris, int depth) {
+                          Map<String, String> lrcMap, Map<String, String> txtMap, Set<String> seenUris, int depth) {
         if (depth > 16) return;
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
         Cursor c = null;
@@ -321,11 +325,11 @@ public class XingheLocalPlugin extends Plugin {
                 if (docId == null || name == null || name.startsWith(".")) continue;
                 String rel = prefix.isEmpty() ? name : (prefix + "/" + name);
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    walkTree(treeUri, docId, rel, out, lrcMap, seenUris, depth + 1);
+                    walkTree(treeUri, docId, rel, out, lrcMap, txtMap, seenUris, depth + 1);
                     continue;
                 }
                 Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
-                classifyAndAdd(docUri, rel, name, size, mtime, out, lrcMap, seenUris);
+                classifyAndAdd(docUri, rel, name, size, mtime, out, lrcMap, txtMap, seenUris);
             }
         } catch (Exception ignored) {
         } finally {
@@ -335,7 +339,7 @@ public class XingheLocalPlugin extends Plugin {
         }
     }
 
-    private void scanImported(Uri uri, List<Entry> out, Map<String, String> lrcMap, Set<String> seenUris) {
+    private void scanImported(Uri uri, List<Entry> out, Map<String, String> lrcMap, Map<String, String> txtMap, Set<String> seenUris) {
         String name = null;
         long size = 0;
         long mtime = 0;
@@ -363,17 +367,26 @@ public class XingheLocalPlugin extends Plugin {
         }
         if (name.isEmpty()) return;
         String rel = relFromDoc(uri, name);
-        classifyAndAdd(uri, rel, name, size, mtime, out, lrcMap, seenUris);
+        classifyAndAdd(uri, rel, name, size, mtime, out, lrcMap, txtMap, seenUris);
     }
 
     private void classifyAndAdd(Uri uri, String rel, String name, long size, long mtime,
-                                List<Entry> out, Map<String, String> lrcMap, Set<String> seenUris) {
+                                List<Entry> out, Map<String, String> lrcMap, Map<String, String> txtMap, Set<String> seenUris) {
         String lower = name.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".lrc")) {
             String key = stripExt(rel).toLowerCase(Locale.ROOT);
             if (!lrcMap.containsKey(key)) {
                 String txt = readText(uri);
                 if (txt != null && !txt.isEmpty()) lrcMap.put(key, txt);
+            }
+            return;
+        }
+        // 兼容旧版下载的歌词被系统改名为同名 .txt：只有包含 LRC 时间轴才当歌词，且优先级低于 .lrc
+        if (lower.endsWith(".txt")) {
+            String key = stripExt(rel).toLowerCase(Locale.ROOT);
+            if (!lrcMap.containsKey(key) && !txtMap.containsKey(key)) {
+                String txt = readText(uri);
+                if (txt != null && LRC_TIME.matcher(txt).find()) txtMap.put(key, txt);
             }
             return;
         }

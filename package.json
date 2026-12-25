@@ -1,6 +1,60 @@
 {
-  "name": "xinghe-music-android",
-  "version": "3.8.4",
-  "description": "星河音乐 Android 客户端（内嵌解析引擎，安装即用，无需代理）",
-  "private": true
+  "name": "xinghe-music",
+  "version": "3.8.5",
+  "description": "星河音乐 - 跨平台音乐客户端",
+  "author": "hfhzzdx",
+  "main": "desktop/main.js",
+  "scripts": {
+    "server": "node server/index.js",
+    "dev": "node server/index.js 8765",
+    "electron": "electron .",
+    "build:win": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.xinghe.music",
+    "productName": "星河音乐",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "desktop/**/*",
+      "server/**/*",
+      "web/**/*",
+      "package.json",
+      "LICENSE",
+      "README.md"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/icon.png",
+      "signAndEditExecutable": false,
+      "artifactName": "星河音乐-${version}-win-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "app/server"
+      },
+      {
+        "from": "web",
+        "to": "app/web"
+      }
+    ]
+  },
+  "devDependencies": {
+    "electron": "^28.3.3",
+    "electron-builder": "^24.13.3"
+  }
 }

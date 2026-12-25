@@ -6,6 +6,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -34,6 +35,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.util.Locale;
 import android.util.Base64;
 
 /**
@@ -52,6 +54,9 @@ import android.util.Base64;
 public class XingheDownloadPlugin extends Plugin {
     private static final String PREFS = "xinghe_download";
     private static final String DEFAULT_SUBDIR = "星河音乐";
+    // 歌词不能用 text/plain：Android 10+ MediaStore 会把 text/plain 的 .lrc 强制改名成 .txt，
+    // 用通用二进制类型才能保留 .lrc 扩展名（本地播放器与本地库都按同名 .lrc 匹配）
+    private static final String LYRIC_MIME = "application/octet-stream";
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -223,9 +228,14 @@ public class XingheDownloadPlugin extends Plugin {
                             lrcName = savedBase + ".lrc";
                         }
                         byte[] lrcBytes = lyricText.getBytes("UTF-8");
-                        String[] l = saveStream(new ByteArrayInputStream(lrcBytes), lrcName, "text/plain", effectiveTree);
+                        String[] l = saveStream(new ByteArrayInputStream(lrcBytes), lrcName, LYRIC_MIME, effectiveTree);
+                        String actualLrc = l[0];
+                        if (actualLrc == null || !actualLrc.toLowerCase(Locale.ROOT).endsWith(".lrc")) {
+                            // 个别系统/文件管理器仍按类型改写扩展名，尝试直接改回 .lrc 文件名
+                            actualLrc = fixDisplayName(l[2], lrcName, actualLrc);
+                        }
                         lyricOk = true;
-                        lyricPath = where + "/" + l[0];
+                        lyricPath = where + "/" + actualLrc;
                     } catch (Exception ignored) { /* 歌词失败不影响音频下载结果 */ }
                 }
 
@@ -245,10 +255,11 @@ public class XingheDownloadPlugin extends Plugin {
         }, "xinghe-download").start();
     }
 
-    // 将输入流写入用户选择的目录 / 公共下载目录；返回 {实际文件名, 所在目录名}
+    // 将输入流写入用户选择的目录 / 公共下载目录；返回 {实际文件名, 所在目录名, 文件Uri}
     private String[] saveStream(InputStream in, String filename, String mime, String effectiveTree) throws IOException {
         String savedName = filename;
         String where;
+        String uriStr = "";
         if (!effectiveTree.isEmpty()) {
             // 用户通过 SAF 选择的目录
             Uri treeUri = Uri.parse(effectiveTree);
@@ -259,7 +270,8 @@ public class XingheDownloadPlugin extends Plugin {
             OutputStream os = getContext().getContentResolver().openOutputStream(doc);
             if (os == null) throw new IOException("无法写入所选目录");
             try { copy(in, os); } finally { os.close(); in.close(); }
-            savedName = lastName(doc);
+            savedName = queryDisplayName(doc, lastName(doc));
+            uriStr = doc.toString();
             String dirName = savedTreeName();
             where = dirName.isEmpty() ? displayName(treeUri) : dirName;
         } else if (Build.VERSION.SDK_INT >= 29) {
@@ -277,6 +289,9 @@ public class XingheDownloadPlugin extends Plugin {
             values.clear();
             values.put(MediaStore.MediaColumns.IS_PENDING, 0);
             getContext().getContentResolver().update(item, values, null, null);
+            // 回读 MediaStore 实际分配的文件名（重名时系统会自动加 (1) 等后缀），保证同名歌词与音频对齐
+            savedName = queryDisplayName(item, filename);
+            uriStr = item.toString();
             where = "下载/" + DEFAULT_SUBDIR;
         } else {
             // Android 9 及以下
@@ -291,9 +306,42 @@ public class XingheDownloadPlugin extends Plugin {
             FileOutputStream fos = new FileOutputStream(outFile);
             try { copy(in, fos); } finally { fos.close(); in.close(); }
             savedName = outFile.getName();
+            uriStr = Uri.fromFile(outFile).toString();
             where = "下载/" + DEFAULT_SUBDIR;
         }
-        return new String[]{savedName, where};
+        return new String[]{savedName, where, uriStr};
+    }
+
+    // 查询已保存文件在系统/文件管理器里的真实显示名（MediaStore 与 SAF 文档 URI 均支持 _display_name）
+    private String queryDisplayName(Uri uri, String fallback) {
+        if (uri == null) return fallback;
+        Cursor c = null;
+        try {
+            c = getContext().getContentResolver().query(uri,
+                new String[]{ MediaStore.MediaColumns.DISPLAY_NAME }, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && !n.isEmpty()) return n;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) { try { c.close(); } catch (Exception ignored) { } }
+        }
+        return fallback;
+    }
+
+    // 把被系统改名的歌词文件改回期望文件名（如 .txt → .lrc）；失败则返回实际名字
+    private String fixDisplayName(String uriStr, String wantName, String actualName) {
+        if (uriStr == null || uriStr.isEmpty() || wantName == null || wantName.isEmpty()) return actualName;
+        try {
+            Uri uri = Uri.parse(uriStr);
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, wantName);
+            getContext().getContentResolver().update(uri, v, null, null);
+            String n = queryDisplayName(uri, wantName);
+            if (n != null && n.toLowerCase(Locale.ROOT).endsWith(".lrc")) return n;
+        } catch (Exception ignored) { }
+        return actualName;
     }
 
     private HttpURLConnection openConnection(String urlStr, int depth) throws IOException {

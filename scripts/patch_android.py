@@ -115,6 +115,7 @@ extra_perms = [
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.POST_NOTIFICATIONS',
     'android.permission.RECORD_AUDIO',  # 听歌识曲麦克风采集
+    'android.permission.MODIFY_AUDIO_SETTINGS',  # Capacitor WebView 请求音频采集时同时校验该权限
 ]
 perm_lines = ''
 for pn in extra_perms:
